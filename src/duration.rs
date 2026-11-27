@@ -31,11 +31,10 @@ pub enum Duration {
 /// The fixed month and year lengths used when converting a duration.
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
 pub enum MonthYearBasis {
-    /// Use a 365.2425-day year and one twelfth of that year per month.
+    /// Use a 365.2425-day year and one-twelfth of that year per month.
     #[default]
     Gregorian,
-    /// Use systemd's fixed lengths of 31,557,600 seconds per year and
-    /// 2,629,800 seconds per month.
+    // Use the systemd default of a Julian 365.25-day year and one-twelfth of that year per month.
     Systemd,
 }
 
@@ -161,16 +160,21 @@ impl Convert {
     const SECS_PER_HOUR: f64 = 60.0 * Self::SECS_PER_MIN;
     const SECS_PER_DAY: f64 = 24.0 * Self::SECS_PER_HOUR;
     const SECS_PER_WEEK: f64 = 7.0 * Self::SECS_PER_DAY;
-    const SECS_PER_MONTH: f64 = 30.436_875_f64 * Self::SECS_PER_DAY;
-    const SECS_PER_YEAR: f64 = 365.242_5_f64 * Self::SECS_PER_DAY;
+    const SECS_PER_YEAR_GREGORIAN: f64 = 365.2425 * Self::SECS_PER_DAY;
+    const SECS_PER_MONTH_GREGORIAN: f64 = Self::SECS_PER_YEAR_GREGORIAN / 12.0;
+    const SECS_PER_YEAR_JULIAN: f64 = 365.25 * Self::SECS_PER_DAY;
+    const SECS_PER_MONTH_JULIAN: f64 = Self::SECS_PER_YEAR_JULIAN / 12.0;
     const NANOS_PER_SEC: f64 = 1_000_000_000.0;
-    const NANOS_PER_MILLI: f64 = Self::NANOS_PER_SEC / 1_000.0;
-    const NANOS_PER_MICRO: f64 = Self::NANOS_PER_MILLI / 1_000.0;
+    const NANOS_PER_MILLI: f64 = Self::NANOS_PER_SEC / 1000.0;
+    const NANOS_PER_MICRO: f64 = Self::NANOS_PER_MILLI / 1000.0;
 
     const fn month_year_seconds(basis: MonthYearBasis) -> (f64, f64) {
         match basis {
-            MonthYearBasis::Gregorian => (Self::SECS_PER_MONTH, Self::SECS_PER_YEAR),
-            MonthYearBasis::Systemd => (2_629_800.0, 31_557_600.0),
+            MonthYearBasis::Gregorian => (
+                Self::SECS_PER_MONTH_GREGORIAN,
+                Self::SECS_PER_YEAR_GREGORIAN,
+            ),
+            MonthYearBasis::Systemd => (Self::SECS_PER_MONTH_JULIAN, Self::SECS_PER_YEAR_JULIAN),
         }
     }
 
