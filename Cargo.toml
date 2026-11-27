@@ -1,13 +1,13 @@
 [package]
 name = "systemd-duration"
-version = "0.3.1"
-edition = "2021"
+version = "0.4.0"
+edition = "2024"
 description = "Convert systemd style time durations into other formats"
 readme = "README.md"
 repository = "https://github.com/Elizafox/systemd-duration"
 license = "CC0-1.0"
-rust-version = "1.74.0"
-authors = ["Elizabeth Myers"]
+rust-version = "1.88.0"
+authors = ["Elizabeth Ashford"]
 categories = ["date-and-time", "parser-implementations"]
 keywords = ["systemd", "duration", "time"]
 
@@ -17,11 +17,15 @@ with-chrono = ["dep:chrono"]
 with-time = ["dep:time"]
 
 [dependencies]
-nom = { version = "8.0", features = ["alloc"] }
+nom = "8.0"
 chrono = { version = "0.4", optional = true }
 time = { version = "0.3", optional = true }
 thiserror = "2.0"
 
-[dev-dependencies]
-chrono = "0.4"
-time = "0.3"
+[[example]]
+name = "chrono"
+required-features = ["with-chrono"]
+
+[[example]]
+name = "time"
+required-features = ["with-time"]

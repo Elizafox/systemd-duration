@@ -10,15 +10,11 @@
 // with this software. If not, see <https://creativecommons.org/publicdomain/zero/1.0/>.
 
 use nom::{
-    branch::alt,
-    bytes::complete::tag,
+    Err, Finish, IResult, Parser,
+    bytes::complete::take_while1,
     character::complete::{char, digit0, digit1, multispace0, one_of},
-    combinator::{all_consuming, complete, cut, map, opt, recognize},
-    error::{ErrorKind::TooLarge, ParseError},
-    multi::many1,
-    sequence::delimited,
-    Err::Failure,
-    Finish, IResult, Parser,
+    combinator::{opt, recognize},
+    error::{Error, ErrorKind},
 };
 
 use crate::{
@@ -26,257 +22,64 @@ use crate::{
     error,
 };
 
-// Dimensionless unit constants
-#[derive(Copy, Clone, Debug)]
-enum DurationUnit {
-    Year,
-    Month,
-    Week,
-    Day,
-    Hour,
-    Minute,
-    Second,
-    Millisecond,
-    Microsecond,
-    Nanosecond,
+// Counts are signed decimals without exponent notation.
+fn count(input: &str) -> IResult<&str, &str> {
+    recognize((opt(one_of("+-")), opt((digit0, char('.'))), digit1)).parse(input)
 }
 
-// NOTE: we don't accept full float syntax. Systemd doesn't, so this isn't a problem.
-fn float(input: &str) -> IResult<&str, f64> {
-    map(
-        recognize((opt(one_of("+-")), opt((digit0, char('.'))), digit1)),
-        |s: &str| s.parse::<f64>().unwrap(),
-    )
-    .parse(input)
-}
-
-fn timespan_word(input: &str) -> IResult<&str, &str> {
-    // XXX - not fantastic but don't have a better way right now
-    recognize(many1(one_of("Macdehiklmnorstuwyµ"))).parse(input)
-}
-
-// This is used to get the longest possible match for a string
-#[must_use]
-fn all_consuming_tag<'a, E>(
-    t: &'a str,
-) -> impl Parser<&'a str, Output = &'a str, Error = E> + 'a
-where
-    E: ParseError<&'a str> + 'a,
-{
-    all_consuming(tag(t))
-}
-
-fn timespan_period_years(input: &str) -> IResult<&str, DurationUnit> {
-    map(
-        alt((
-            all_consuming_tag("years"),
-            all_consuming_tag("year"),
-            all_consuming_tag("yrs"),
-            all_consuming_tag("yr"),
-            all_consuming_tag("y"),
-        )),
-        |_| DurationUnit::Year,
-    )
-    .parse(input)
-}
-
-fn timespan_period_months(input: &str) -> IResult<&str, DurationUnit> {
-    map(
-        alt((
-            all_consuming_tag("months"),
-            all_consuming_tag("month"),
-            all_consuming_tag("mos"),
-            all_consuming_tag("mo"),
-            all_consuming_tag("M"),
-        )),
-        |_| DurationUnit::Month,
-    )
-    .parse(input)
-}
-
-fn timespan_period_weeks(input: &str) -> IResult<&str, DurationUnit> {
-    map(
-        alt((
-            all_consuming_tag("weeks"),
-            all_consuming_tag("week"),
-            all_consuming_tag("wks"),
-            all_consuming_tag("wk"),
-            all_consuming_tag("w"),
-        )),
-        |_| DurationUnit::Week,
-    )
-    .parse(input)
-}
-
-fn timespan_period_days(input: &str) -> IResult<&str, DurationUnit> {
-    map(
-        alt((
-            all_consuming_tag("days"),
-            all_consuming_tag("day"),
-            all_consuming_tag("d"),
-        )),
-        |_| DurationUnit::Day,
-    )
-    .parse(input)
-}
-
-fn timespan_period_hours(input: &str) -> IResult<&str, DurationUnit> {
-    map(
-        alt((
-            all_consuming_tag("hours"),
-            all_consuming_tag("hour"),
-            all_consuming_tag("hrs"),
-            all_consuming_tag("hr"),
-            all_consuming_tag("h"),
-        )),
-        |_| DurationUnit::Hour,
-    )
-    .parse(input)
-}
-
-fn timespan_period_minutes(input: &str) -> IResult<&str, DurationUnit> {
-    map(
-        alt((
-            all_consuming_tag("minutes"),
-            all_consuming_tag("minute"),
-            all_consuming_tag("mins"),
-            all_consuming_tag("min"),
-            all_consuming_tag("m"),
-        )),
-        |_| DurationUnit::Minute,
-    )
-    .parse(input)
-}
-
-fn timespan_period_seconds(input: &str) -> IResult<&str, DurationUnit> {
-    map(
-        alt((
-            all_consuming_tag("seconds"),
-            all_consuming_tag("second"),
-            all_consuming_tag("secs"),
-            all_consuming_tag("sec"),
-            all_consuming_tag("s"),
-        )),
-        |_| DurationUnit::Second,
-    )
-    .parse(input)
-}
-
-fn timespan_period_milliseconds(input: &str) -> IResult<&str, DurationUnit> {
-    map(
-        alt((
-            all_consuming_tag("milliseconds"),
-            all_consuming_tag("millisecond"),
-            all_consuming_tag("msecs"),
-            all_consuming_tag("msec"),
-            all_consuming_tag("ms"),
-        )),
-        |_| DurationUnit::Millisecond,
-    )
-    .parse(input)
-}
-
-fn timespan_period_microseconds(input: &str) -> IResult<&str, DurationUnit> {
-    map(
-        alt((
-            all_consuming_tag("microseconds"),
-            all_consuming_tag("microsecond"),
-            all_consuming_tag("µsecs"),
-            all_consuming_tag("µsec"),
-            all_consuming_tag("µs"),
-            all_consuming_tag("µ"),
-            all_consuming_tag("usecs"),
-            all_consuming_tag("usec"),
-            all_consuming_tag("us"),
-        )),
-        |_| DurationUnit::Microsecond,
-    )
-    .parse(input)
-}
-
-fn timespan_period_nanoseconds(input: &str) -> IResult<&str, DurationUnit> {
-    map(
-        alt((
-            all_consuming_tag("nanoseconds"),
-            all_consuming_tag("nanosecond"),
-            all_consuming_tag("nsecs"),
-            all_consuming_tag("nsec"),
-            all_consuming_tag("ns"),
-        )),
-        |_| DurationUnit::Nanosecond,
-    )
-    .parse(input)
-}
-
-// Match a timespan period, consisting of an entire word
-// If the string isn't consumed, this fails.
-fn timespan_period(input: &str) -> IResult<&str, DurationUnit> {
-    let (input, unit) = timespan_word(input)?;
-    let (_, result) = all_consuming(alt((
-        timespan_period_years,
-        timespan_period_months,
-        timespan_period_weeks,
-        timespan_period_days,
-        timespan_period_hours,
-        timespan_period_minutes,
-        timespan_period_seconds,
-        timespan_period_milliseconds,
-        timespan_period_microseconds,
-        timespan_period_nanoseconds,
-    )))
-    .parse(unit)?;
-
-    Ok((input, result))
-}
-
-// Returns a fragment of the duration
-#[inline(never)]
-fn duration_fragment(input: &str) -> IResult<&str, Duration> {
-    let (input, count) = delimited(multispace0, float, multispace0).parse(input)?;
-    let (input, unit) = timespan_period(input)?;
-    let val = match unit {
-        DurationUnit::Year => Duration::Year(count),
-        DurationUnit::Month => Duration::Month(count),
-        DurationUnit::Week => Duration::Week(count),
-        DurationUnit::Day => Duration::Day(count),
-        DurationUnit::Hour => Duration::Hour(count),
-        DurationUnit::Minute => Duration::Minute(count),
-        DurationUnit::Second => Duration::Second(count),
-        DurationUnit::Millisecond => Duration::Millisecond(count),
-        DurationUnit::Microsecond => Duration::Microsecond(count),
-        DurationUnit::Nanosecond => {
-            // All numbers are specified as floats, and a 52-bit mantissa is more than enough for
-            // most nanosecond values, so this is fine.
-            #[allow(clippy::cast_precision_loss)]
-            if count < i64::MIN as f64 || count > i64::MAX as f64 {
-                return Err(Failure(ParseError::from_error_kind(input, TooLarge)));
-            }
-            #[allow(clippy::cast_possible_truncation)]
-            Duration::Nanosecond(count as i64)
+fn fragment<'a>(number: &str, input: &'a str) -> IResult<&'a str, Duration> {
+    let (rest, unit) = take_while1(|c: char| c.is_ascii_alphabetic() || c == 'µ')(input)?;
+    let count: f64 = number
+        .parse()
+        .map_err(|_| Err::Error(Error::new(input, ErrorKind::Float)))?;
+    let value = match unit {
+        "years" | "year" | "yrs" | "yr" | "y" => Duration::Year(count),
+        "months" | "month" | "mos" | "mo" | "M" => Duration::Month(count),
+        "weeks" | "week" | "wks" | "wk" | "w" => Duration::Week(count),
+        "days" | "day" | "d" => Duration::Day(count),
+        "hours" | "hour" | "hrs" | "hr" | "h" => Duration::Hour(count),
+        "minutes" | "minute" | "mins" | "min" | "m" => Duration::Minute(count),
+        "seconds" | "second" | "secs" | "sec" | "s" => Duration::Second(count),
+        "milliseconds" | "millisecond" | "msecs" | "msec" | "ms" => Duration::Millisecond(count),
+        "microseconds" | "microsecond" | "µsecs" | "µsec" | "µs" | "µ" | "usecs" | "usec"
+        | "us" => Duration::Microsecond(count),
+        "nanoseconds" | "nanosecond" | "nsecs" | "nsec" | "ns" => {
+            // Fractional nanoseconds truncate toward zero. Parse the integer
+            // digits directly to preserve precision at the i64 boundaries.
+            let integer = number.split('.').next().unwrap_or(number);
+            let nanos = match integer {
+                "" | "+" | "-" => 0,
+                digits => digits
+                    .parse()
+                    .map_err(|_| Err::Error(Error::new(input, ErrorKind::TooLarge)))?,
+            };
+            Duration::Nanosecond(nanos)
         }
+        _ => return Err(Err::Error(Error::new(input, ErrorKind::Tag))),
     };
-
-    Ok((input, val))
+    Ok((rest, value))
 }
 
-// If nothing else is input, just interpret it as seconds.
-fn raw_seconds(input: &str) -> IResult<&str, Duration> {
-    let (input, seconds) =
-        all_consuming(delimited(multispace0, float, multispace0)).parse(input)?;
-    Ok((input, Duration::Second(seconds)))
-}
-
-fn full_duration(input: &str) -> IResult<&str, Vec<Duration>> {
-    all_consuming(many1(duration_fragment)).parse(input)
-}
-
-// Parse a duration
 fn duration(input: &str) -> IResult<&str, Container> {
-    complete(cut(alt((
-        map(raw_seconds, |v| Container::new(vec![v])),
-        map(full_duration, Container::new),
-    ))))
-    .parse(input)
+    let (mut rest, _) = multispace0(input)?;
+    let mut parts = Vec::new();
+    loop {
+        let (after_number, number) = count(rest)?;
+        let (unit, _) = multispace0(after_number)?;
+        if parts.is_empty() && unit.is_empty() {
+            let seconds = number
+                .parse()
+                .map_err(|_| Err::Error(Error::new(rest, ErrorKind::Float)))?;
+            parts.push(Duration::Second(seconds));
+            return Ok((unit, Container::new(parts)));
+        }
+        let (after_unit, value) = fragment(number, unit)?;
+        parts.push(value);
+        (rest, _) = multispace0(after_unit)?;
+        if rest.is_empty() {
+            return Ok((rest, Container::new(parts)));
+        }
+    }
 }
 
 macro_rules! impl_parse {
@@ -307,17 +110,9 @@ macro_rules! impl_parse {
                 stringify!($type),
                 "]."
             )]
-            #[doc = concat!(
-                "Parse a duration string into a [`",
-                stringify!($typename),
-                "`][",
-                stringify!($type),
-                "]"
-            )]
             pub fn parse(input: &str) -> Result<$type, error::Error> {
-                let dur = duration(input).map_err(|e| e.to_owned()).finish()?;
-                let ret = dur.1.try_into()?;
-                Ok(ret)
+                let (_, parts) = duration(input).map_err(|e| e.to_owned()).finish()?;
+                parts.try_into()
             }
         }
     };

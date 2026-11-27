@@ -59,44 +59,34 @@ impl Convert {
     const NANOS_PER_SEC: f64 = 1_000_000_000.0;
     const NANOS_PER_MILLI: f64 = Self::NANOS_PER_SEC / 1_000.0;
     const NANOS_PER_MICRO: f64 = Self::NANOS_PER_MILLI / 1_000.0;
+
+    fn rounded_nanos(nanos: f64) -> Result<i64, error::Error> {
+        // The positive bound is exclusive: 2^63 is exactly representable as f64.
+        const LIMIT: f64 = 9_223_372_036_854_775_808.0;
+        let rounded = nanos.round();
+        if !(-LIMIT..LIMIT).contains(&rounded) {
+            return Err(error::Error::DurationOverflow);
+        }
+        #[allow(clippy::cast_possible_truncation)]
+        Ok(rounded as i64)
+    }
 }
 
 /// Conversions from [`Duration`] to [`std::time::Duration`]
 pub mod stdtime {
-    use super::{error, Container, Convert, Duration, TryFrom};
+    use super::{Container, Convert, Duration, TryFrom, error};
 
     macro_rules! duration_ge_second {
         ($secs_per_interval:expr, $count:expr) => {{
-            let sign = ($count).signum();
-            if sign <= -1.0 || sign.is_nan() {
-                return Err(error::Error::DurationOverflow);
-            }
-
-            ::std::time::Duration::from_secs_f64(($secs_per_interval) * ($count))
+            ::std::time::Duration::try_from_secs_f64(($secs_per_interval) * ($count))
+                .map_err(|_| error::Error::DurationOverflow)?
         }};
     }
 
     macro_rules! duration_lt_second {
         ($nanos_per_interval:expr, $count:expr) => {{
-            let nanos: f64 = ($nanos_per_interval) * ($count);
-            if !nanos.is_finite() {
-                return Err(error::Error::DurationOverflow);
-            }
-
-            let rounded = nanos.round();
-            #[allow(clippy::cast_possible_truncation)]
-            let int_nanos = rounded as i64;
-
-            // Ensure the conversion didn't silently overflow or truncate
-            #[allow(clippy::cast_precision_loss)]
-            if (int_nanos as f64 - rounded).abs() > f64::EPSILON {
-                return Err(error::Error::DurationOverflow);
-            }
-
-            match u64::try_from(int_nanos) {
-                Ok(valid) => ::std::time::Duration::from_nanos(valid),
-                Err(_) => return Err(error::Error::DurationOverflow),
-            }
+            let nanos = Convert::rounded_nanos(($nanos_per_interval) * ($count))?;
+            Self::from_nanos(u64::try_from(nanos).map_err(|_| error::Error::DurationOverflow)?)
         }};
     }
 
@@ -108,7 +98,7 @@ pub mod stdtime {
             let mut duration_sum = Self::new(0, 0);
 
             for duration in &durations.0 {
-                duration_sum += match duration {
+                let part = match duration {
                     Duration::Year(count) => {
                         duration_ge_second!(Convert::SECS_PER_YEAR, count)
                     }
@@ -143,7 +133,10 @@ pub mod stdtime {
                         #[allow(clippy::cast_sign_loss)]
                         Self::from_nanos(*count as u64)
                     }
-                }
+                };
+                duration_sum = duration_sum
+                    .checked_add(part)
+                    .ok_or(error::Error::DurationOverflow)?;
             }
 
             Ok(duration_sum)
@@ -154,30 +147,25 @@ pub mod stdtime {
 /// Conversions from [`Duration`] into [`chrono::TimeDelta`][::chrono::TimeDelta]
 #[cfg(feature = "with-chrono")]
 pub mod chrono {
-    use super::{error, Container, Convert, Duration, TryFrom};
+    use super::{Container, Convert, Duration, TryFrom, error};
 
     macro_rules! duration_ge_second {
         ($secs_per_interval:expr, $count:expr) => {{
             let seconds = ($secs_per_interval) * ($count);
-            if seconds.is_infinite() || seconds > i64::MAX as f64 || seconds < i64::MIN as f64 {
-                return Err(error::Error::DurationOverflow);
+            let magnitude = std::time::Duration::try_from_secs_f64(seconds.abs())
+                .map_err(|_| error::Error::DurationOverflow)?;
+            let delta = ::chrono::TimeDelta::from_std(magnitude)
+                .map_err(|_| error::Error::DurationOverflow)?;
+            if seconds.is_sign_negative() {
+                -delta
+            } else {
+                delta
             }
-            let (seconds, nanos) = (
-                seconds.trunc(),
-                (seconds - seconds.trunc()) * Convert::NANOS_PER_SEC,
-            );
-            ::chrono::TimeDelta::new(seconds as i64, nanos as u32).unwrap()
         }};
     }
 
     macro_rules! duration_lt_second {
-        ($nanos_per_interval:expr, $count:expr) => {{
-            let nanos = ($nanos_per_interval) * ($count);
-            if nanos.is_infinite() || nanos > i64::MAX as f64 || nanos < i64::MIN as f64 {
-                return Err(error::Error::DurationOverflow);
-            }
-            ::chrono::TimeDelta::nanoseconds(nanos.round() as i64)
-        }};
+        ($nanos_per_interval:expr, $count:expr) => {{ Self::nanoseconds(Convert::rounded_nanos(($nanos_per_interval) * ($count))?) }};
     }
 
     impl TryFrom<Container> for ::chrono::TimeDelta {
@@ -185,9 +173,9 @@ pub mod chrono {
 
         /// Convert a [`Duration`] into a [`::chrono::TimeDelta`]
         fn try_from(durations: Container) -> Result<Self, Self::Error> {
-            let mut duration_sum = Self::new(0, 0).unwrap();
+            let mut duration_sum = Self::zero();
             for duration in &durations.0 {
-                duration_sum += match duration {
+                let part = match duration {
                     Duration::Year(count) => {
                         duration_ge_second!(Convert::SECS_PER_YEAR, count)
                     }
@@ -215,6 +203,9 @@ pub mod chrono {
                     }
                     Duration::Nanosecond(count) => Self::nanoseconds(*count),
                 };
+                duration_sum = duration_sum
+                    .checked_add(&part)
+                    .ok_or(error::Error::DurationOverflow)?;
             }
 
             Ok(duration_sum)
@@ -225,7 +216,7 @@ pub mod chrono {
 /// Conversions from [`Duration`] into [`::time::Duration`]
 #[cfg(feature = "with-time")]
 pub mod time {
-    use super::{error, Container, Convert, Duration, TryFrom};
+    use super::{Container, Convert, Duration, TryFrom, error};
 
     macro_rules! duration_ge_second {
         ($secs_per_interval:expr, $count:expr) => {{
@@ -235,13 +226,7 @@ pub mod time {
     }
 
     macro_rules! duration_lt_second {
-        ($nanos_per_interval:expr, $count:expr) => {{
-            let nanos = ($nanos_per_interval) * ($count);
-            if nanos.is_infinite() || nanos > i64::MAX as f64 || nanos < i64::MIN as f64 {
-                return Err(error::Error::DurationOverflow);
-            }
-            ::time::Duration::nanoseconds(nanos.round() as i64)
-        }};
+        ($nanos_per_interval:expr, $count:expr) => {{ Self::nanoseconds(Convert::rounded_nanos(($nanos_per_interval) * ($count))?) }};
     }
 
     /// Convert a [`Duration`] into a [`::time::Duration`]
@@ -252,7 +237,7 @@ pub mod time {
             let mut duration_sum = Self::new(0, 0);
 
             for duration in &durations.0 {
-                duration_sum += match duration {
+                let part = match duration {
                     Duration::Year(count) => {
                         duration_ge_second!(Convert::SECS_PER_YEAR, count)
                     }
@@ -279,7 +264,10 @@ pub mod time {
                         duration_lt_second!(Convert::NANOS_PER_MICRO, count)
                     }
                     Duration::Nanosecond(count) => Self::nanoseconds(*count),
-                }
+                };
+                duration_sum = duration_sum
+                    .checked_add(part)
+                    .ok_or(error::Error::DurationOverflow)?;
             }
 
             Ok(duration_sum)
