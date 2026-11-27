@@ -312,3 +312,70 @@ fn month_year_basis() {
         }
     }
 }
+
+#[test]
+fn bare_number_policy() {
+    use systemd_duration::{BareNumber, MonthYearBasis, ParseOptions};
+
+    let explicit = ParseOptions::new().with_bare_number(BareNumber::RequireUnit);
+    assert!(matches!(
+        stdtime::parse_with_options(" 30 ", explicit),
+        Err(Error::ParserError(_))
+    ));
+    assert_eq!(
+        stdtime::parse_with_options("30s", explicit).unwrap(),
+        Duration::from_secs(30)
+    );
+    let minutes = ParseOptions::new().with_bare_number(BareNumber::Minutes);
+    for (input, seconds) in [(" +.5 ", 30), ("1h30s", 3630), ("30s", 30)] {
+        assert_eq!(
+            stdtime::parse_with_options(input, minutes).unwrap(),
+            Duration::from_secs(seconds)
+        );
+    }
+    for input in ["1h30", "30!", "30s garbage"] {
+        assert!(matches!(
+            stdtime::parse_with_options(input, minutes),
+            Err(Error::ParserError(_))
+        ));
+    }
+    let months = ParseOptions::new()
+        .with_bare_number(BareNumber::Months)
+        .with_month_year_basis(MonthYearBasis::Systemd);
+    assert_eq!(
+        stdtime::parse_with_options("1", months).unwrap(),
+        Duration::from_secs(2_629_800)
+    );
+    let nanos = ParseOptions::new().with_bare_number(BareNumber::Nanoseconds);
+    assert_eq!(
+        stdtime::parse_with_options("9007199254740993.5", nanos).unwrap(),
+        Duration::from_nanos(9_007_199_254_740_993)
+    );
+}
+
+#[test]
+fn reject_negative_fragments() {
+    use systemd_duration::ParseOptions;
+
+    let options = ParseOptions::new().reject_negative();
+    for input in ["-30", "1h -5min", "1s -0ns", "-.5ns"] {
+        assert!(matches!(
+            stdtime::parse_with_options(input, options),
+            Err(Error::ParserError(_))
+        ));
+        #[cfg(feature = "with-time")]
+        assert!(matches!(
+            systemd_duration::time::parse_with_options(input, options),
+            Err(Error::ParserError(_))
+        ));
+        #[cfg(feature = "with-chrono")]
+        assert!(matches!(
+            systemd_duration::chrono::parse_with_options(input, options),
+            Err(Error::ParserError(_))
+        ));
+    }
+    assert_eq!(
+        stdtime::parse_with_options("1h +5min", options).unwrap(),
+        Duration::from_secs(3900)
+    );
+}

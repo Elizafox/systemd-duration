@@ -56,4 +56,4 @@ pub mod stdtime;
 #[cfg(feature = "with-time")]
 pub mod time;
 
-pub use duration::{MonthYearBasis, ParseOptions};
+pub use duration::{BareNumber, MonthYearBasis, ParseOptions};

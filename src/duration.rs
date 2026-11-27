@@ -39,18 +39,68 @@ pub enum MonthYearBasis {
     Systemd,
 }
 
+/// How to interpret a duration consisting of a single number without a unit.
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub enum BareNumber {
+    /// Require an explicit unit.
+    RequireUnit,
+    /// Interpret a bare number as years.
+    Years,
+    /// Interpret a bare number as months.
+    Months,
+    /// Interpret a bare number as weeks.
+    Weeks,
+    /// Interpret a bare number as days.
+    Days,
+    /// Interpret a bare number as hours.
+    Hours,
+    /// Interpret a bare number as minutes.
+    Minutes,
+    /// Interpret a bare number as seconds.
+    #[default]
+    Seconds,
+    /// Interpret a bare number as milliseconds.
+    Milliseconds,
+    /// Interpret a bare number as microseconds.
+    Microseconds,
+    /// Interpret a bare number as nanoseconds.
+    Nanoseconds,
+}
+
+impl BareNumber {
+    pub(crate) const fn unit(self) -> Option<&'static str> {
+        match self {
+            Self::RequireUnit => None,
+            Self::Years => Some("y"),
+            Self::Months => Some("M"),
+            Self::Weeks => Some("w"),
+            Self::Days => Some("d"),
+            Self::Hours => Some("h"),
+            Self::Minutes => Some("m"),
+            Self::Seconds => Some("s"),
+            Self::Milliseconds => Some("ms"),
+            Self::Microseconds => Some("us"),
+            Self::Nanoseconds => Some("ns"),
+        }
+    }
+}
+
 /// Options for parsing and converting a duration.
 #[derive(Clone, Copy, Debug, Default)]
 pub struct ParseOptions {
     month_year_basis: MonthYearBasis,
+    pub(crate) bare_number: BareNumber,
+    pub(crate) reject_negative: bool,
 }
 
 impl ParseOptions {
-    /// Create options that use the Gregorian average.
+    /// Use Gregorian averages, interpret bare numbers as seconds, and allow signed fragments.
     #[must_use]
     pub const fn new() -> Self {
         Self {
             month_year_basis: MonthYearBasis::Gregorian,
+            bare_number: BareNumber::Seconds,
+            reject_negative: false,
         }
     }
 
@@ -62,13 +112,29 @@ impl ParseOptions {
         self.month_year_basis = basis;
         self
     }
+
+    /// Set how to interpret a single number without a unit.
+    ///
+    /// Compound durations always require a unit on every fragment.
+    #[must_use]
+    pub const fn with_bare_number(mut self, policy: BareNumber) -> Self {
+        self.bare_number = policy;
+        self
+    }
+
+    /// Reject any fragment with a leading minus sign, including negative zero.
+    #[must_use]
+    pub const fn reject_negative(mut self) -> Self {
+        self.reject_negative = true;
+        self
+    }
 }
 
 /// A container of durations, which when summed give the total duration.
 #[derive(Clone, Debug)]
 pub struct Container {
     parts: Vec<Duration>,
-    options: ParseOptions,
+    month_year_basis: MonthYearBasis,
 }
 
 impl Container {
@@ -79,7 +145,10 @@ impl Container {
     }
 
     pub(crate) const fn with_options(parts: Vec<Duration>, options: ParseOptions) -> Self {
-        Self { parts, options }
+        Self {
+            parts,
+            month_year_basis: options.month_year_basis,
+        }
     }
 }
 
@@ -143,7 +212,7 @@ pub mod stdtime {
             let mut duration_sum = Self::new(0, 0);
 
             let (month_seconds, year_seconds) =
-                Convert::month_year_seconds(durations.options.month_year_basis);
+                Convert::month_year_seconds(durations.month_year_basis);
             for duration in &durations.parts {
                 let part = match duration {
                     Duration::Year(count) => {
@@ -222,7 +291,7 @@ pub mod chrono {
         fn try_from(durations: Container) -> Result<Self, Self::Error> {
             let mut duration_sum = Self::zero();
             let (month_seconds, year_seconds) =
-                Convert::month_year_seconds(durations.options.month_year_basis);
+                Convert::month_year_seconds(durations.month_year_basis);
             for duration in &durations.parts {
                 let part = match duration {
                     Duration::Year(count) => {
@@ -286,7 +355,7 @@ pub mod time {
             let mut duration_sum = Self::new(0, 0);
 
             let (month_seconds, year_seconds) =
-                Convert::month_year_seconds(durations.options.month_year_basis);
+                Convert::month_year_seconds(durations.month_year_basis);
             for duration in &durations.parts {
                 let part = match duration {
                     Duration::Year(count) => {

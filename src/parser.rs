@@ -27,8 +27,7 @@ fn count(input: &str) -> IResult<&str, &str> {
     recognize((opt(one_of("+-")), opt((digit0, char('.'))), digit1)).parse(input)
 }
 
-fn fragment<'a>(number: &str, input: &'a str) -> IResult<&'a str, Duration> {
-    let (rest, unit) = take_while1(|c: char| c.is_ascii_alphabetic() || c == 'µ')(input)?;
+fn fragment<'a>(number: &str, unit: &str, input: &'a str) -> Result<Duration, Err<Error<&'a str>>> {
     let count: f64 = number
         .parse()
         .map_err(|_| Err::Error(Error::new(input, ErrorKind::Float)))?;
@@ -57,23 +56,29 @@ fn fragment<'a>(number: &str, input: &'a str) -> IResult<&'a str, Duration> {
         }
         _ => return Err(Err::Error(Error::new(input, ErrorKind::Tag))),
     };
-    Ok((rest, value))
+    Ok(value)
 }
 
-fn duration(input: &str) -> IResult<&str, Vec<Duration>> {
+fn duration(input: &str, options: ParseOptions) -> IResult<&str, Vec<Duration>> {
     let (mut rest, _) = multispace0(input)?;
     let mut parts = Vec::new();
     loop {
         let (after_number, number) = count(rest)?;
-        let (unit, _) = multispace0(after_number)?;
-        if parts.is_empty() && unit.is_empty() {
-            let seconds = number
-                .parse()
-                .map_err(|_| Err::Error(Error::new(rest, ErrorKind::Float)))?;
-            parts.push(Duration::Second(seconds));
-            return Ok((unit, parts));
+        if options.reject_negative && number.starts_with('-') {
+            return Err(Err::Error(Error::new(rest, ErrorKind::Verify)));
         }
-        let (after_unit, value) = fragment(number, unit)?;
+        let (after_space, _) = multispace0(after_number)?;
+        if parts.is_empty() && after_space.is_empty() {
+            let unit = options
+                .bare_number
+                .unit()
+                .ok_or_else(|| Err::Error(Error::new(after_space, ErrorKind::Tag)))?;
+            parts.push(fragment(number, unit, rest)?);
+            return Ok((after_space, parts));
+        }
+        let (after_unit, unit) =
+            take_while1(|c: char| c.is_ascii_alphabetic() || c == 'µ')(after_space)?;
+        let value = fragment(number, unit, after_space)?;
         parts.push(value);
         (rest, _) = multispace0(after_unit)?;
         if rest.is_empty() {
@@ -114,13 +119,13 @@ macro_rules! impl_parse {
                 parse_with_options(input, ParseOptions::new())
             }
 
-            /// Parse a duration with the selected month and year lengths.
+            /// Parse a duration with the supplied syntax and conversion options.
             ///
             /// # Errors
             ///
             /// Returns [`error::Error`] for invalid input or conversion overflow.
             pub fn parse_with_options(input: &str, options: ParseOptions) -> Result<$type, error::Error> {
-                let (_, parts) = duration(input).map_err(|e| e.to_owned()).finish()?;
+                let (_, parts) = duration(input, options).map_err(|e| e.to_owned()).finish()?;
                 Container::with_options(parts, options).try_into()
             }
         }
