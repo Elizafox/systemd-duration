@@ -18,7 +18,7 @@ use nom::{
 };
 
 use crate::{
-    duration::{Container, Duration},
+    duration::{Container, Duration, ParseOptions},
     error,
 };
 
@@ -60,7 +60,7 @@ fn fragment<'a>(number: &str, input: &'a str) -> IResult<&'a str, Duration> {
     Ok((rest, value))
 }
 
-fn duration(input: &str) -> IResult<&str, Container> {
+fn duration(input: &str) -> IResult<&str, Vec<Duration>> {
     let (mut rest, _) = multispace0(input)?;
     let mut parts = Vec::new();
     loop {
@@ -71,13 +71,13 @@ fn duration(input: &str) -> IResult<&str, Container> {
                 .parse()
                 .map_err(|_| Err::Error(Error::new(rest, ErrorKind::Float)))?;
             parts.push(Duration::Second(seconds));
-            return Ok((unit, Container::new(parts)));
+            return Ok((unit, parts));
         }
         let (after_unit, value) = fragment(number, unit)?;
         parts.push(value);
         (rest, _) = multispace0(after_unit)?;
         if rest.is_empty() {
-            return Ok((rest, Container::new(parts)));
+            return Ok((rest, parts));
         }
     }
 }
@@ -111,8 +111,17 @@ macro_rules! impl_parse {
                 "]."
             )]
             pub fn parse(input: &str) -> Result<$type, error::Error> {
+                parse_with_options(input, ParseOptions::new())
+            }
+
+            /// Parse a duration with the selected month and year lengths.
+            ///
+            /// # Errors
+            ///
+            /// Returns [`error::Error`] for invalid input or conversion overflow.
+            pub fn parse_with_options(input: &str, options: ParseOptions) -> Result<$type, error::Error> {
                 let (_, parts) = duration(input).map_err(|e| e.to_owned()).finish()?;
-                parts.try_into()
+                Container::with_options(parts, options).try_into()
             }
         }
     };

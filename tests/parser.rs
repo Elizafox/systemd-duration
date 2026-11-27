@@ -263,3 +263,52 @@ fn conversion_overflow() {
         chrono::TimeDelta::milliseconds(-500)
     );
 }
+
+#[test]
+fn month_year_basis() {
+    use systemd_duration::{MonthYearBasis, ParseOptions};
+
+    check(Duration::from_secs(22_439_241), &["0.5y 2.5month 1d"]);
+
+    let systemd = ParseOptions::new().with_month_year_basis(MonthYearBasis::Systemd);
+    for (input, seconds) in [
+        ("1y", 31_557_600),
+        ("1month", 2_629_800),
+        ("0.5y 2.5month 1d", 22_439_700),
+        ("1d", 86_400),
+    ] {
+        let expected = Duration::from_secs(seconds);
+        assert_eq!(
+            stdtime::parse_with_options(input, systemd).unwrap(),
+            expected
+        );
+        assert_eq!(
+            stdtime::parse_with_options(input, ParseOptions::new()).unwrap(),
+            stdtime::parse(input).unwrap()
+        );
+        #[cfg(feature = "with-time")]
+        {
+            use systemd_duration::time;
+            assert_eq!(time::parse_with_options(input, systemd).unwrap(), expected);
+            assert_eq!(
+                time::parse_with_options(input, ParseOptions::new()).unwrap(),
+                time::parse(input).unwrap()
+            );
+        }
+        #[cfg(feature = "with-chrono")]
+        {
+            use systemd_duration::chrono;
+            assert_eq!(
+                chrono::parse_with_options(input, systemd)
+                    .unwrap()
+                    .to_std()
+                    .unwrap(),
+                expected
+            );
+            assert_eq!(
+                chrono::parse_with_options(input, ParseOptions::new()).unwrap(),
+                chrono::parse(input).unwrap()
+            );
+        }
+    }
+}

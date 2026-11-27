@@ -28,27 +28,65 @@ pub enum Duration {
     Nanosecond(i64),
 }
 
-/// A container of durations, which when summed give the total duration.
-#[derive(Clone, Debug)]
-pub struct Container(Vec<Duration>);
+/// The fixed month and year lengths used when converting a duration.
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub enum MonthYearBasis {
+    /// Use a 365.2425-day year and one twelfth of that year per month.
+    #[default]
+    Gregorian,
+    /// Use systemd's fixed lengths of 31,557,600 seconds per year and
+    /// 2,629,800 seconds per month.
+    Systemd,
+}
 
-impl Container {
-    /// Create a new container object from the given durations.
+/// Options for parsing and converting a duration.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct ParseOptions {
+    month_year_basis: MonthYearBasis,
+}
+
+impl ParseOptions {
+    /// Create options that use the Gregorian average.
     #[must_use]
-    pub const fn new(durations: Vec<Duration>) -> Self {
-        Self(durations)
+    pub const fn new() -> Self {
+        Self {
+            month_year_basis: MonthYearBasis::Gregorian,
+        }
+    }
+
+    /// Set the conversion basis for months and years.
+    ///
+    /// This affects only the lengths of those units.
+    #[must_use]
+    pub const fn with_month_year_basis(mut self, basis: MonthYearBasis) -> Self {
+        self.month_year_basis = basis;
+        self
     }
 }
 
-/// Just a place to shove conversion factors.
+/// A container of durations, which when summed give the total duration.
+#[derive(Clone, Debug)]
+pub struct Container {
+    parts: Vec<Duration>,
+    options: ParseOptions,
+}
+
+impl Container {
+    /// Create a new container using the Gregorian average for months and years.
+    #[must_use]
+    pub const fn new(durations: Vec<Duration>) -> Self {
+        Self::with_options(durations, ParseOptions::new())
+    }
+
+    pub(crate) const fn with_options(parts: Vec<Duration>, options: ParseOptions) -> Self {
+        Self { parts, options }
+    }
+}
+
+// Just a place to shove conversion factors.
 #[allow(clippy::module_name_repetitions)]
 struct Convert;
 
-// Systemd uses 365.25 (Julian average) which has an error of 0.0075 days per year relative to the
-// Gregorian calendar, or about one in every 133⅓ years.
-//
-// For the durations systemd deals with, this is not a practical issue in reality. However,
-// because the deviation is small, there's no harm in being more accurate vs. being "incompatible."
 impl Convert {
     const SECS_PER_MIN: f64 = 60.0;
     const SECS_PER_HOUR: f64 = 60.0 * Self::SECS_PER_MIN;
@@ -59,6 +97,13 @@ impl Convert {
     const NANOS_PER_SEC: f64 = 1_000_000_000.0;
     const NANOS_PER_MILLI: f64 = Self::NANOS_PER_SEC / 1_000.0;
     const NANOS_PER_MICRO: f64 = Self::NANOS_PER_MILLI / 1_000.0;
+
+    const fn month_year_seconds(basis: MonthYearBasis) -> (f64, f64) {
+        match basis {
+            MonthYearBasis::Gregorian => (Self::SECS_PER_MONTH, Self::SECS_PER_YEAR),
+            MonthYearBasis::Systemd => (2_629_800.0, 31_557_600.0),
+        }
+    }
 
     fn rounded_nanos(nanos: f64) -> Result<i64, error::Error> {
         // The positive bound is exclusive: 2^63 is exactly representable as f64.
@@ -97,13 +142,15 @@ pub mod stdtime {
         fn try_from(durations: Container) -> Result<Self, Self::Error> {
             let mut duration_sum = Self::new(0, 0);
 
-            for duration in &durations.0 {
+            let (month_seconds, year_seconds) =
+                Convert::month_year_seconds(durations.options.month_year_basis);
+            for duration in &durations.parts {
                 let part = match duration {
                     Duration::Year(count) => {
-                        duration_ge_second!(Convert::SECS_PER_YEAR, count)
+                        duration_ge_second!(year_seconds, count)
                     }
                     Duration::Month(count) => {
-                        duration_ge_second!(Convert::SECS_PER_MONTH, count)
+                        duration_ge_second!(month_seconds, count)
                     }
                     Duration::Week(count) => {
                         duration_ge_second!(Convert::SECS_PER_WEEK, count)
@@ -174,13 +221,15 @@ pub mod chrono {
         /// Convert a [`Duration`] into a [`::chrono::TimeDelta`]
         fn try_from(durations: Container) -> Result<Self, Self::Error> {
             let mut duration_sum = Self::zero();
-            for duration in &durations.0 {
+            let (month_seconds, year_seconds) =
+                Convert::month_year_seconds(durations.options.month_year_basis);
+            for duration in &durations.parts {
                 let part = match duration {
                     Duration::Year(count) => {
-                        duration_ge_second!(Convert::SECS_PER_YEAR, count)
+                        duration_ge_second!(year_seconds, count)
                     }
                     Duration::Month(count) => {
-                        duration_ge_second!(Convert::SECS_PER_MONTH, count)
+                        duration_ge_second!(month_seconds, count)
                     }
                     Duration::Week(count) => {
                         duration_ge_second!(Convert::SECS_PER_WEEK, count)
@@ -236,13 +285,15 @@ pub mod time {
         fn try_from(durations: Container) -> Result<Self, Self::Error> {
             let mut duration_sum = Self::new(0, 0);
 
-            for duration in &durations.0 {
+            let (month_seconds, year_seconds) =
+                Convert::month_year_seconds(durations.options.month_year_basis);
+            for duration in &durations.parts {
                 let part = match duration {
                     Duration::Year(count) => {
-                        duration_ge_second!(Convert::SECS_PER_YEAR, count)
+                        duration_ge_second!(year_seconds, count)
                     }
                     Duration::Month(count) => {
-                        duration_ge_second!(Convert::SECS_PER_MONTH, count)
+                        duration_ge_second!(month_seconds, count)
                     }
                     Duration::Week(count) => {
                         duration_ge_second!(Convert::SECS_PER_WEEK, count)

@@ -24,6 +24,17 @@
 //! assert_eq!(td, std::time::Duration::from_secs(86_403));
 //! ```
 //!
+//! To use systemd's fixed month and year lengths, select them per call:
+//!
+//! ```
+//! use systemd_duration::{MonthYearBasis, ParseOptions, stdtime};
+//!
+//! let options = ParseOptions::new().with_month_year_basis(MonthYearBasis::Systemd);
+//! let duration = stdtime::parse_with_options("1y", options)?;
+//! assert_eq!(duration.as_secs(), 31_557_600);
+//! # Ok::<(), systemd_duration::error::Error>(())
+//! ```
+//!
 //! [systemd-style durations]: https://www.freedesktop.org/software/systemd/man/latest/systemd.time.html
 
 #![warn(clippy::style)]
@@ -44,3 +55,5 @@ pub mod parser;
 pub mod stdtime;
 #[cfg(feature = "with-time")]
 pub mod time;
+
+pub use duration::{MonthYearBasis, ParseOptions};
